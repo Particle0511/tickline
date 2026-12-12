@@ -124,11 +124,12 @@ int main(int argc, char** argv) {
     itch::parse_stream(file.data(), file.size(), rec);
     std::cout << "\nsymbol " << names[locate] << ": " << events.size() << " events\n\n";
 
-    // Verification pass: must reject nothing; also records peak sizes.
+    // Verification pass (book grows freely): must reject nothing; records peak sizes.
+    std::size_t peak_orders = 0;
     {
-      OrderBook book(1u << 20);
+      OrderBook book;
       std::uint64_t rejected = 0;
-      std::size_t peak_orders = 0, peak_bids = 0, peak_asks = 0;
+      std::size_t peak_bids = 0, peak_asks = 0;
       for (std::size_t i = 0; i < events.size(); ++i) {
         if (!apply_event(book, events[i])) ++rejected;
         peak_orders = std::max(peak_orders, book.order_count());
@@ -139,14 +140,14 @@ int main(int argc, char** argv) {
       std::cout << "\nrejected by book : " << rejected << "\n"
                 << "peak open orders : " << peak_orders << "\n"
                 << "peak bid levels  : " << peak_bids << "\n"
-                << "peak ask levels  : " << peak_asks << "\n\n";
+                << "peak ask levels  : " << peak_asks << "\n"
+                << "timed runs pre-size the book to the observed peak\n\n";
     }
 
-    // Throughput: untimed-per-event, whole-loop timing.
     std::vector<double> secs;
     std::size_t final_orders = 0;
     for (int r = 0; r < runs; ++r) {
-      OrderBook book(1u << 20);
+      OrderBook book(peak_orders);
       const auto t0 = Clock::now();
       for (const Event& e : events) apply_event(book, e);
       const auto t1 = Clock::now();
@@ -161,7 +162,6 @@ int main(int argc, char** argv) {
               << " ns/event  (best " << n / secs.front() / 1e6 << " M/s)\n"
               << "final open orders: " << final_orders << "\n\n";
 
-    // Latency: per-event TSC timing.
     const double ghz = tsc_ghz();
     std::vector<std::uint32_t> overhead(200000);
     for (auto& x : overhead) {
@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
 
     std::vector<std::uint32_t> lat(events.size());
     {
-      OrderBook book(1u << 20);
+      OrderBook book(peak_orders);
       for (std::size_t i = 0; i < events.size(); ++i) {
         const std::uint64_t c0 = __rdtsc();
         apply_event(book, events[i]);

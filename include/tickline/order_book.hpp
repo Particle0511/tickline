@@ -2,31 +2,31 @@
 
 // Passive limit order book for replaying a feed: applies events, does no matching.
 // Each side is one contiguous vector of levels with the BEST price at the back,
-// so activity near the top of the book shifts almost nothing.
+// so activity near the top of the book shifts almost nothing. Orders are found
+// through a flat open-addressing table (OrderTable).
+// OrderId UINT64_MAX is reserved (empty-slot marker in the table).
 
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
+#include "tickline/order_table.hpp"
 #include "tickline/types.hpp"
 
 namespace tickline {
 
 class OrderBook {
  public:
-  explicit OrderBook(std::size_t expected_orders = 0) {
-    if (expected_orders > 0) orders_.reserve(expected_orders);
-  }
+  // expected_orders: peak number of simultaneously open orders (pre-sizes the table).
+  explicit OrderBook(std::size_t expected_orders = 0) : orders_(expected_orders) {}
 
   // Mutators return false and change nothing if the operation is invalid.
   bool add(OrderId id, Side side, Price price, Qty qty) {
     if (qty == 0) return false;
-    const auto [it, inserted] = orders_.try_emplace(id, Order{side, price, qty});
-    if (!inserted) return false;
+    if (!orders_.insert(id, side, price, qty)) return false;
     Levels& v = levels(side);
     const auto lv = locate(v, side, price);
     if (lv != v.end() && lv->price == price) {
@@ -42,17 +42,18 @@ class OrderBook {
   bool execute(OrderId id, Qty qty) { return reduce(id, qty); }
 
   bool remove(OrderId id) {
-    const auto it = orders_.find(id);
-    if (it == orders_.end()) return false;
-    return reduce(id, it->second.qty);
+    Entry* e = orders_.find(id);
+    if (e == nullptr) return false;
+    return reduce_entry(e, e->qty);
   }
 
   bool replace(OrderId old_id, OrderId new_id, Price price, Qty qty) {
-    const auto it = orders_.find(old_id);
-    if (it == orders_.end() || qty == 0) return false;
+    if (qty == 0 || new_id == OrderTable::kEmptyKey) return false;
+    Entry* e = orders_.find(old_id);
+    if (e == nullptr) return false;
     if (new_id != old_id && orders_.contains(new_id)) return false;
-    const Side side = it->second.side;
-    remove(old_id);
+    const Side side = e->side;
+    reduce_entry(e, e->qty);
     return add(new_id, side, price, qty);
   }
 
@@ -80,15 +81,12 @@ class OrderBook {
   std::size_t ask_levels() const noexcept { return asks_.size(); }
 
  private:
+  using Entry = OrderTable::Entry;
+
   struct PriceLevel {
     Price price;
     Qty qty;
     std::uint32_t orders;
-  };
-  struct Order {
-    Side side;
-    Price price;
-    Qty qty;
   };
   using Levels = std::vector<PriceLevel>;
 
@@ -108,17 +106,21 @@ class OrderBook {
   }
 
   bool reduce(OrderId id, Qty qty) {
-    const auto it = orders_.find(id);
-    if (it == orders_.end() || qty == 0 || qty > it->second.qty) return false;
-    Order& o = it->second;
-    Levels& v = levels(o.side);
-    const auto lv = locate(v, o.side, o.price);
-    assert(lv != v.end() && lv->price == o.price);
+    Entry* e = orders_.find(id);
+    if (e == nullptr || qty == 0 || qty > e->qty) return false;
+    return reduce_entry(e, qty);
+  }
+
+  // Precondition: 0 < qty <= e->qty. `e` is invalid afterwards.
+  bool reduce_entry(Entry* e, Qty qty) {
+    Levels& v = levels(e->side);
+    const auto lv = locate(v, e->side, e->price);
+    assert(lv != v.end() && lv->price == e->price);
     lv->qty -= qty;
-    o.qty -= qty;
-    if (o.qty == 0) {
+    e->qty -= qty;
+    if (e->qty == 0) {
       --lv->orders;
-      orders_.erase(it);
+      orders_.erase(e);
       if (lv->orders == 0) v.erase(lv);
     }
     return true;
@@ -133,7 +135,7 @@ class OrderBook {
     return out;
   }
 
-  std::unordered_map<OrderId, Order> orders_;
+  OrderTable orders_;
   Levels bids_;
   Levels asks_;
 };

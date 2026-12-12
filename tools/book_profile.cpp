@@ -67,10 +67,19 @@ int main(int argc, char** argv) {
     EventRecorder rec(finder.locate(), events);
     itch::parse_stream(file.data(), file.size(), rec);
 
+    std::size_t peak = 0;
+    {
+      OrderBook book;
+      for (const Event& e : events) {
+        apply_event(book, e);
+        peak = std::max(peak, book.order_count());
+      }
+    }
+
     std::size_t sink = 0;
     const auto t0 = std::chrono::steady_clock::now();
     for (int p = 0; p < passes; ++p) {
-      OrderBook book(1u << 20);
+      OrderBook book(peak);
       sink += replay(events, book);
     }
     const auto t1 = std::chrono::steady_clock::now();
