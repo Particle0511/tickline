@@ -1,2 +1,11 @@
 add_executable(itch_replay itch_replay.cpp)
 target_link_libraries(itch_replay PRIVATE tickline)
+
+add_executable(book_bench book_bench.cpp)
+target_link_libraries(book_bench PRIVATE tickline)
+
+add_executable(gen_feed gen_feed.cpp)
+target_link_libraries(gen_feed PRIVATE tickline_options)
+
+add_executable(book_profile book_profile.cpp)
+target_link_libraries(book_profile PRIVATE tickline)
