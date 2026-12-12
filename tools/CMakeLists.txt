@@ -1,0 +1,2 @@
+add_executable(itch_replay itch_replay.cpp)
+target_link_libraries(itch_replay PRIVATE tickline)

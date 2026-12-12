@@ -96,9 +96,9 @@ class OrderBook {
   const Levels& levels(Side s) const noexcept { return s == Side::Buy ? bids_ : asks_; }
 
   // Bids ascending, asks descending (best last). Returns the first level not
-  // before `price` in that ordering.
+  // before `price` in that ordering. Explicit return type: it is called above.
   template <class Vec>
-  static auto locate(Vec& v, Side side, Price price) {
+  static auto locate(Vec& v, Side side, Price price) -> decltype(v.begin()) {
     if (side == Side::Buy) {
       return std::lower_bound(v.begin(), v.end(), price,
                               [](const PriceLevel& l, Price p) { return l.price < p; });

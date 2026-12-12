@@ -7,7 +7,11 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
-add_executable(tickline_tests types_test.cpp reference_book_test.cpp)
+add_executable(tickline_tests
+  types_test.cpp
+  reference_book_test.cpp
+  order_book_test.cpp
+  itch_test.cpp)
 target_link_libraries(tickline_tests PRIVATE tickline GTest::gtest_main)
 
 include(GoogleTest)
