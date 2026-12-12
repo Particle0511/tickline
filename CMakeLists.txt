@@ -12,7 +12,14 @@ endif()
 
 option(TICKLINE_WERROR "Treat warnings as errors" ON)
 option(TICKLINE_SANITIZE "Build with AddressSanitizer + UBSan" OFF)
+option(TICKLINE_TSAN "Build with ThreadSanitizer" OFF)
 option(TICKLINE_BUILD_TESTS "Build unit tests" ON)
+
+if(TICKLINE_SANITIZE AND TICKLINE_TSAN)
+  message(FATAL_ERROR "TICKLINE_SANITIZE and TICKLINE_TSAN cannot be combined")
+endif()
+
+find_package(Threads REQUIRED)
 
 add_library(tickline_options INTERFACE)
 target_compile_options(tickline_options INTERFACE
@@ -25,11 +32,15 @@ if(TICKLINE_SANITIZE)
     -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(tickline_options INTERFACE -fsanitize=address,undefined)
 endif()
+if(TICKLINE_TSAN)
+  target_compile_options(tickline_options INTERFACE -fsanitize=thread -fno-omit-frame-pointer)
+  target_link_options(tickline_options INTERFACE -fsanitize=thread)
+endif()
 
 add_library(tickline INTERFACE)
 target_include_directories(tickline INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(tickline INTERFACE cxx_std_20)
-target_link_libraries(tickline INTERFACE tickline_options)
+target_link_libraries(tickline INTERFACE tickline_options Threads::Threads)
 
 add_subdirectory(tools)
 

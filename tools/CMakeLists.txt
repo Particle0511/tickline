@@ -9,3 +9,6 @@ target_link_libraries(gen_feed PRIVATE tickline_options)
 
 add_executable(book_profile book_profile.cpp)
 target_link_libraries(book_profile PRIVATE tickline)
+
+add_executable(pipeline_bench pipeline_bench.cpp)
+target_link_libraries(pipeline_bench PRIVATE tickline)
