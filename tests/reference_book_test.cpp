@@ -1,13 +1,7 @@
 #include <gtest/gtest.h>
 
-#include <ostream>
-
 #include "reference_book.hpp"
-
-namespace tickline {
-// Nicer failure messages.
-void PrintTo(const Level& l, std::ostream* os) { *os << "{price=" << l.price << ", qty=" << l.qty << "}"; }
-}  // namespace tickline
+#include "test_utils.hpp"
 
 using namespace tickline;
 
@@ -42,7 +36,7 @@ TEST(ReferenceBook, PartialCancelAndExecuteReduceQty) {
   b.add(1, Side::Sell, 200, 10);
   EXPECT_TRUE(b.cancel(1, 3));
   EXPECT_EQ(b.best_ask(), (Level{200, 7}));
-  EXPECT_TRUE(b.execute(1, 7));  // fully filled -> order and level disappear
+  EXPECT_TRUE(b.execute(1, 7));
   EXPECT_FALSE(b.best_ask().has_value());
   EXPECT_EQ(b.order_count(), 0u);
 }
@@ -62,21 +56,21 @@ TEST(ReferenceBook, ReplaceMovesOrder) {
   EXPECT_TRUE(b.replace(1, 2, 105, 20));
   EXPECT_EQ(b.best_bid(), (Level{105, 20}));
   EXPECT_EQ(b.qty_at(Side::Buy, 100), 0u);
-  EXPECT_FALSE(b.remove(1));  // old id is gone
+  EXPECT_FALSE(b.remove(1));
   EXPECT_TRUE(b.remove(2));
 }
 
 TEST(ReferenceBook, RejectsInvalidOperations) {
   ReferenceBook b;
-  EXPECT_FALSE(b.add(1, Side::Buy, 100, 0));  // zero qty
+  EXPECT_FALSE(b.add(1, Side::Buy, 100, 0));
   EXPECT_TRUE(b.add(1, Side::Buy, 100, 10));
-  EXPECT_FALSE(b.add(1, Side::Sell, 101, 5));  // duplicate id
-  EXPECT_FALSE(b.cancel(99, 1));               // unknown id
-  EXPECT_FALSE(b.cancel(1, 11));               // more than resting
-  EXPECT_FALSE(b.cancel(1, 0));                // zero qty
+  EXPECT_FALSE(b.add(1, Side::Sell, 101, 5));
+  EXPECT_FALSE(b.cancel(99, 1));
+  EXPECT_FALSE(b.cancel(1, 11));
+  EXPECT_FALSE(b.cancel(1, 0));
   EXPECT_FALSE(b.remove(99));
   EXPECT_FALSE(b.replace(99, 5, 100, 1));
-  EXPECT_EQ(b.best_bid(), (Level{100, 10}));   // book unchanged by failures
+  EXPECT_EQ(b.best_bid(), (Level{100, 10}));
 }
 
 TEST(ReferenceBook, DepthIsOrderedBestFirst) {

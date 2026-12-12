@@ -4,11 +4,11 @@
 
 namespace tickline {
 
-// ITCH prices are unsigned integers with 4 implied decimal places
+// Prices are integers with 4 implied decimals (1234500 = $123.4500).
 using Price = std::uint32_t;
 using Qty = std::uint32_t;
 using OrderId = std::uint64_t;
-using Timestamp = std::uint64_t;  
+using Timestamp = std::uint64_t;  // ns since midnight
 
 inline constexpr Price kPriceScale = 10'000;
 
@@ -22,4 +22,10 @@ constexpr double price_to_dollars(Price p) noexcept {
   return static_cast<double>(p) / static_cast<double>(kPriceScale);
 }
 
-}  
+struct Level {
+  Price price{};
+  Qty qty{};
+  friend bool operator==(const Level&, const Level&) = default;
+};
+
+}  // namespace tickline
