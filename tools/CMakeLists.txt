@@ -15,3 +15,6 @@ target_link_libraries(pipeline_bench PRIVATE tickline)
 
 add_executable(jitter_probe jitter_probe.cpp)
 target_link_libraries(jitter_probe PRIVATE tickline_options)
+
+add_executable(pipeline_e2e pipeline_e2e.cpp)
+target_link_libraries(pipeline_e2e PRIVATE tickline)

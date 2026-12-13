@@ -13,7 +13,8 @@ add_executable(tickline_tests
   order_table_test.cpp
   order_book_test.cpp
   itch_test.cpp
-  spsc_queue_test.cpp)
+  spsc_queue_test.cpp
+  multi_book_test.cpp)
 target_link_libraries(tickline_tests PRIVATE tickline GTest::gtest_main)
 
 include(GoogleTest)
