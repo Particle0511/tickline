@@ -1,7 +1,7 @@
 # Benchmarks
 
-Hardware: WSL2 (Ubuntu 24.04) on Windows, 12 logical CPUs on 6 physical cores (hyperthreaded).
-Compiler: g++ 13.3, -O3, C++20. Runs pinned with `taskset` to separate physical cores.
+Hardware: Intel Core 5 120U (low-power laptop CPU), 12 logical CPUs as seen from WSL2 (Ubuntu 24.04) on Windows.
+Compiler: g++ 13.3, -O3, C++20. Runs pinned with `taskset`; the mapping of WSL CPUs to physical cores is not verified.
 Method: events decoded to memory first (single-book benchmarks) or parsed on the fly
 (pipeline); throughput is the median of 3-5 runs. The environment has millisecond-scale OS
 stalls (see `tools/jitter_probe`), so tail latencies (p99 and above, max) are NOT reported as
