@@ -18,3 +18,6 @@ target_link_libraries(jitter_probe PRIVATE tickline_options)
 
 add_executable(pipeline_e2e pipeline_e2e.cpp)
 target_link_libraries(pipeline_e2e PRIVATE tickline)
+
+add_executable(backtest backtest.cpp)
+target_link_libraries(backtest PRIVATE tickline)
