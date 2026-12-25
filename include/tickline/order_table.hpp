@@ -2,6 +2,7 @@
 
 // Open-addressing hash table keyed by OrderId: linear probing, power-of-two capacity,
 // Fibonacci hashing, backward-shift deletion (no tombstones), load factor <= 0.5.
+// The payload is the order's side, price and the index of its queue node in the book.
 // Pointers returned by find() are invalidated by insert() and erase().
 
 #include <bit>
@@ -19,7 +20,7 @@ class OrderTable {
   struct Entry {
     OrderId key;
     Price price;
-    Qty qty;
+    std::uint32_t node;
     Side side;
   };
 
@@ -53,7 +54,7 @@ class OrderTable {
   bool contains(OrderId id) const noexcept { return find(id) != nullptr; }
 
   // Returns false if the id already exists (or is the reserved key).
-  bool insert(OrderId id, Side side, Price price, Qty qty) {
+  bool insert(OrderId id, Side side, Price price, std::uint32_t node) {
     if (id == kEmptyKey) return false;
     if ((size_ + 1) * 2 > slots_.size()) grow();
     std::size_t i = home(id);
@@ -61,7 +62,7 @@ class OrderTable {
       if (slots_[i].key == id) return false;
       i = (i + 1) & mask_;
     }
-    slots_[i] = Entry{id, price, qty, side};
+    slots_[i] = Entry{id, price, node, side};
     ++size_;
     return true;
   }

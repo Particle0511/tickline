@@ -1,9 +1,10 @@
 // libFuzzer target: random byte stream -> book operations, applied to the fast book and the
-// reference book. Any disagreement in results or book state traps.
+// reference book. Any disagreement in results, book state or queue order traps.
 
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 #include "../tests/reference_book.hpp"
 #include "tickline/order_book.hpp"
@@ -21,6 +22,7 @@ struct Reader {
 };
 
 void check(const tickline::ReferenceBook& ref, const tickline::OrderBook& fast) {
+  using namespace tickline;
   constexpr std::size_t kAll = std::numeric_limits<std::size_t>::max();
   if (ref.best_bid() != fast.best_bid()) __builtin_trap();
   if (ref.best_ask() != fast.best_ask()) __builtin_trap();
@@ -29,6 +31,16 @@ void check(const tickline::ReferenceBook& ref, const tickline::OrderBook& fast) 
   if (ref.ask_levels() != fast.ask_levels()) __builtin_trap();
   if (ref.bids(kAll) != fast.bids(kAll)) __builtin_trap();
   if (ref.asks(kAll) != fast.asks(kAll)) __builtin_trap();
+  for (const Side s : {Side::Buy, Side::Sell}) {
+    const std::vector<Level> lvls = s == Side::Buy ? ref.bids(kAll) : ref.asks(kAll);
+    for (const Level& l : lvls) {
+      if (ref.queue_at(s, l.price) != fast.queue_at(s, l.price)) __builtin_trap();
+    }
+  }
+  for (OrderId id = 1; id <= 24; ++id) {
+    if (ref.qty_ahead(id) != fast.qty_ahead(id)) __builtin_trap();
+  }
+  if (!fast.check_invariants()) __builtin_trap();
 }
 
 }  // namespace

@@ -14,7 +14,7 @@ TEST(OrderTable, InsertFindErase) {
   OrderTable::Entry* e = t.find(5);
   ASSERT_NE(e, nullptr);
   EXPECT_EQ(e->price, 100u);
-  EXPECT_EQ(e->qty, 7u);
+  EXPECT_EQ(e->node, 7u);
   EXPECT_EQ(e->side, Side::Sell);
   EXPECT_EQ(t.size(), 1u);
   t.erase(e);
@@ -34,7 +34,7 @@ TEST(OrderTable, RejectsDuplicateAndReservedKey) {
 TEST(OrderTable, GrowsAndKeepsEntries) {
   OrderTable t;
   for (OrderId k = 1; k <= 20000; ++k) {
-    ASSERT_TRUE(t.insert(k, Side::Buy, static_cast<Price>(k), static_cast<Qty>(k % 100 + 1)));
+    ASSERT_TRUE(t.insert(k, Side::Buy, static_cast<Price>(k), static_cast<std::uint32_t>(k % 100 + 1)));
   }
   EXPECT_EQ(t.size(), 20000u);
   for (OrderId k = 1; k <= 20000; ++k) {
@@ -49,7 +49,7 @@ namespace {
 
 struct Val {
   Price price;
-  Qty qty;
+  std::uint32_t node;
   Side side;
 };
 
@@ -62,7 +62,7 @@ void check_all(const OrderTable& t, const std::unordered_map<OrderId, Val>& ref,
     ASSERT_EQ(e != nullptr, it != ref.end()) << "key=" << k << " seed=" << seed << " step=" << step;
     if (e != nullptr) {
       ASSERT_EQ(e->price, it->second.price) << "key=" << k;
-      ASSERT_EQ(e->qty, it->second.qty) << "key=" << k;
+      ASSERT_EQ(e->node, it->second.node) << "key=" << k;
       ASSERT_EQ(e->side, it->second.side) << "key=" << k;
     }
   }
@@ -78,10 +78,10 @@ void run_fuzz(std::uint64_t seed, int ops, std::uint64_t keyspace, int full_ever
   for (int i = 0; i < ops; ++i) {
     const OrderId key = rnd(1, keyspace);
     if (rnd(0, 99) < 55) {
-      const Val v{static_cast<Price>(rnd(1, 1'000'000)), static_cast<Qty>(rnd(1, 500)),
+      const Val v{static_cast<Price>(rnd(1, 1'000'000)), static_cast<std::uint32_t>(rnd(0, 500)),
                   rnd(0, 1) == 0 ? Side::Buy : Side::Sell};
       const bool expected = ref.emplace(key, v).second;
-      ASSERT_EQ(table.insert(key, v.side, v.price, v.qty), expected)
+      ASSERT_EQ(table.insert(key, v.side, v.price, v.node), expected)
           << "insert key=" << key << " seed=" << seed << " step=" << i;
     } else {
       const auto it = ref.find(key);

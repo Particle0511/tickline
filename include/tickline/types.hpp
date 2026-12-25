@@ -28,4 +28,10 @@ struct Level {
   friend bool operator==(const Level&, const Level&) = default;
 };
 
+struct QueuedOrder {
+  OrderId id{};
+  Qty qty{};
+  friend bool operator==(const QueuedOrder&, const QueuedOrder&) = default;
+};
+
 }  // namespace tickline

@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "tickline/types.hpp"
@@ -18,7 +20,7 @@ class ReferenceBook {
  public:
   bool add(OrderId id, Side side, Price price, Qty qty) {
     if (qty == 0 || orders_.contains(id)) return false;
-    orders_.emplace(id, Order{side, price, qty});
+    orders_.emplace(id, Order{side, price, qty, next_seq_++});
     if (side == Side::Buy) {
       bids_[price] += qty;
     } else {
@@ -61,6 +63,32 @@ class ReferenceBook {
     return side == Side::Buy ? lookup(bids_, price) : lookup(asks_, price);
   }
 
+  // The line at one price, in arrival order (partial cancels keep their place).
+  std::vector<QueuedOrder> queue_at(Side side, Price price) const {
+    std::vector<std::pair<std::uint64_t, QueuedOrder>> tmp;
+    for (const auto& [id, o] : orders_) {
+      if (o.side == side && o.price == price) tmp.push_back({o.seq, QueuedOrder{id, o.qty}});
+    }
+    std::sort(tmp.begin(), tmp.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<QueuedOrder> out;
+    out.reserve(tmp.size());
+    for (const auto& t : tmp) out.push_back(t.second);
+    return out;
+  }
+
+  std::optional<std::uint64_t> qty_ahead(OrderId id) const {
+    const auto it = orders_.find(id);
+    if (it == orders_.end()) return std::nullopt;
+    std::uint64_t ahead = 0;
+    for (const auto& [other_id, o] : orders_) {
+      if (o.side == it->second.side && o.price == it->second.price && o.seq < it->second.seq) {
+        ahead += o.qty;
+      }
+    }
+    return ahead;
+  }
+
   std::size_t order_count() const noexcept { return orders_.size(); }
   std::size_t bid_levels() const noexcept { return bids_.size(); }
   std::size_t ask_levels() const noexcept { return asks_.size(); }
@@ -70,6 +98,7 @@ class ReferenceBook {
     Side side;
     Price price;
     Qty qty;
+    std::uint64_t seq;
   };
   using BidMap = std::map<Price, Qty, std::greater<Price>>;
   using AskMap = std::map<Price, Qty>;
@@ -113,6 +142,7 @@ class ReferenceBook {
   std::unordered_map<OrderId, Order> orders_;
   BidMap bids_;
   AskMap asks_;
+  std::uint64_t next_seq_ = 0;
 };
 
 }  // namespace tickline
