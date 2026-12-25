@@ -3,9 +3,9 @@
 [![CI](https://github.com/Particle0511/tickline/actions/workflows/ci.yml/badge.svg)](https://github.com/Particle0511/tickline/actions/workflows/ci.yml)
 
 A C++20 market-data pipeline built to study low-latency systems: a NASDAQ ITCH 5.0 decoder,
-a limit order book, a lock-free SPSC queue, a symbol-sharded multi-threaded replay pipeline,
-and a backtester. Verified with differential fuzzing, coverage-guided fuzzing, sanitizers and
-real exchange data.
+a limit order book with per-price queue priority, a lock-free SPSC queue, a symbol-sharded
+multi-threaded replay pipeline, and a backtester. Verified with differential fuzzing,
+coverage-guided fuzzing, sanitizers and real exchange data.
 
 ```mermaid
 flowchart LR
@@ -29,19 +29,22 @@ Data: NASDAQ BX TotalView-ITCH 5.0 sample, 2019-01-30: 82.8M messages, 74.2M boo
 
 | What | Result |
 |---|---|
-| Correctness | Fast book matches a simple reference book after every operation in differential fuzz tests; full-day replay applies every event with 0 rejects |
-| Fuzzing | libFuzzer with ASan/UBSan, 2 minutes per target: 10.9M executions on the ITCH decoder and 1.4M executions of a differential book target (fast book vs reference), no failures |
-| Order lookup | Flat open-addressing table replaced `std::unordered_map`: 1.37x to 1.59x higher single-book throughput (28.7 to 37 ns per event), measured before/after on the same benchmark |
-| Queue | Lock-free SPSC ring buffer, clean under ThreadSanitizer; median queue transit about 116 to 149 ns (paced, measured from scheduled release time) |
-| Full-day pipeline | Parser thread plus 3 symbol-sharded book threads: 1.9 s vs 3.5 s single thread (1.94x), final books verified identical by checksum |
+| Correctness | Fast book matches a simple reference book (including queue order) after every operation in differential fuzz tests; full-day replay applies every event with 0 rejects |
+| Fuzzing | libFuzzer with ASan/UBSan: 10.9M executions on the ITCH decoder (2 min); differential book target 1.4M executions (2 min, before queues) and 0.8M executions (5 min, with queue-order checks); no failures |
+| Order lookup | Flat open-addressing table replaced `std::unordered_map`: 1.37x to 1.59x higher single-book throughput (28.7 to 37 ns per event), measured before/after |
+| Queue priority | Each price level keeps orders in arrival order; `qty_ahead(id)` gives the shares in front of an order. Costs about 7% to 11% of single-book throughput (2 to 4 ns per event), measured with interleaved A/B runs |
+| SPSC queue | Lock-free ring buffer, clean under ThreadSanitizer; median queue transit about 116 to 149 ns (paced, measured from scheduled release time) |
+| Full-day pipeline | Parser thread plus 3 symbol-sharded book threads: about 1.8x to 1.9x faster than a single thread (about 2.0 s vs 3.8 s), final books verified identical by checksum |
 
 ## What the measurements showed
 
 - **Two threads alone do not help.** A parser thread plus one book thread is no faster than a
   single thread (1.02x): the book work dominates and each event pays a cross-core handoff.
-  This is why the books are sharded by symbol across several threads, which gives the 1.94x above.
-- **A speedup that did not reproduce was discarded.** An early run showed 2.72x; three repeats could
-  not confirm it, so it is not used anywhere (details in [docs/benchmarks.md](docs/benchmarks.md)).
+  This is why the books are sharded by symbol across several threads.
+- **Speedups that did not reproduce were discarded.** An early run showed 2.72x; three repeats could
+  not confirm it. Sequential before/after runs on this laptop drifted by 10% or more, so changes
+  that matter are compared with interleaved A/B runs (details in
+  [docs/benchmarks.md](docs/benchmarks.md)).
 - **The first trading strategy loses money.** An order-book-imbalance taker loses on every symbol and
   window tested, and a control run with the signal inverted loses too: gross PnL is negative before
   fees because every round trip pays the spread. Write-up: [docs/backtest.md](docs/backtest.md).
@@ -93,7 +96,7 @@ Download a sample file from NASDAQ's server (`https://emi.nasdaq.com/ITCH/`), fo
 ## Layout
 
 ```
-include/tickline/   header-only library: itch decoder, order book, flat order table,
+include/tickline/   header-only library: itch decoder, order book with queues, flat order table,
                     SPSC queue, multi-book, event stream, backtester
 tools/              replay, benchmark, profiling, pipeline and backtest executables
 tests/              unit tests, fuzz tests (reference-book oracle), thread stress tests

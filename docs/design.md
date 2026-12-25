@@ -5,15 +5,23 @@ Passive book: it applies ITCH add, execute, cancel, delete and replace events; i
 - Each side is one contiguous `std::vector<PriceLevel>` sorted so the best price is at the
   back. Feed activity clusters near the top of the book, so inserts and erases there move few
   elements, and scans stay cache-friendly. A binary search finds a level.
-- Order lookup goes through `OrderTable`, a flat table (below).
+- Each level keeps its orders in a FIFO line: doubly linked nodes in a pool with a free list,
+  and the level stores the head and tail. A new order joins the back, a partial cancel or
+  execution keeps its place, a delete unlinks the node in O(1), and a replace is a delete plus
+  an add, so the order goes to the back and loses priority. `qty_ahead(id)` walks the line
+  from the head (O(orders at that price)); `queue_at(side, price)` returns the whole line.
+- Order lookup goes through `OrderTable`, a flat table (below), whose entry holds the side,
+  price and node index. The node holds the order's id and remaining quantity, so quantity has
+  one source of truth.
 - Invalid operations (unknown id, zero quantity, over-cancel, duplicate id) return false and
   change nothing. The replay must report 0 of them on clean data.
-- A replace is a delete plus an add, so the order loses time priority.
+- `check_invariants()` audits level ordering, every link, counts and sums; tests and the
+  fuzzers call it.
 
 ## Flat order table (include/tickline/order_table.hpp)
 Chosen after profiling: `std::unordered_map::find` and `erase` were about 47% of runtime.
 - Open addressing, linear probing, power-of-two capacity, Fibonacci hashing (multiply, take the
-  high bits), load factor at most 0.5, 24-byte entries.
+  high bits), load factor at most 0.5.
 - Deletion uses backward shift instead of tombstones, so probe lengths do not degrade over a
   long replay.
 - Pre-sized to the expected number of open orders; growth exists but a mid-run rehash showed up
@@ -49,16 +57,19 @@ not profiled.
   t-statistic. Hand-computed unit tests cover fills, fees and the summary statistics.
 
 ## Verification strategy
-1. A deliberately simple reference book (`tests/reference_book.hpp`) is the oracle.
+1. A deliberately simple reference book (`tests/reference_book.hpp`) is the oracle, including
+   queue order and shares ahead.
 2. Differential fuzz tests drive both books with millions of random valid and invalid
-   operations, comparing best prices, depth and counts after every step.
-3. ASan and UBSan on all tests; TSan on all tests including thread stress tests.
-4. Full-day real-data replay must report 0 malformed messages and 0 rejects.
-5. Benchmarks are compared against a baseline built from the same tools; results that could not
-   be reproduced are discarded.
+   operations, comparing best prices, depth, counts, queue contents and invariants.
+3. libFuzzer targets (`fuzz/`): arbitrary bytes into the ITCH decoder and a book (counters must
+   add up, nothing may crash), and byte-driven differential testing of the two books.
+4. ASan and UBSan on all tests; TSan on all tests including thread stress tests.
+5. Full-day real-data replay must report 0 malformed messages and 0 rejects.
+6. Benchmarks that matter are compared with interleaved A/B runs from builds of the same tools;
+   results that could not be reproduced are discarded.
 
 ## Known gaps / future work
-- Queue-position model and passive (market-making) simulation.
+- Passive-order fill simulation using the queue positions (the book now provides them).
 - Measure on bare metal or an isolated core to report tail latency.
 - Profile the 3-to-4-shard plateau and rebalance shards by load instead of `locate % shards`.
-- Fuzz the ITCH parser with libFuzzer/AFL++ on corrupted and truncated input.
+- Profile the per-event cost of the queue nodes.
