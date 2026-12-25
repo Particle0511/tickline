@@ -1,0 +1,10 @@
+if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  message(FATAL_ERROR "Fuzzing needs clang: configure with -DCMAKE_CXX_COMPILER=clang++")
+endif()
+
+foreach(target itch_fuzz book_fuzz)
+  add_executable(${target} ${target}.cpp)
+  target_compile_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+  target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
+  target_link_libraries(${target} PRIVATE tickline)
+endforeach()

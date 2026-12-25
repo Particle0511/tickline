@@ -6,4 +6,9 @@ compile_commands.json
 *.a
 *.out
 perf.data*
+callgrind.out.*
 data/
+crash-*
+leak-*
+timeout-*
+oom-*
