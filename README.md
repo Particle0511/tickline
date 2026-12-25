@@ -4,7 +4,8 @@
 
 A C++20 market-data pipeline built to study low-latency systems: a NASDAQ ITCH 5.0 decoder,
 a limit order book, a lock-free SPSC queue, a symbol-sharded multi-threaded replay pipeline,
-and a backtester. Verified with differential fuzzing, sanitizers and real exchange data.
+and a backtester. Verified with differential fuzzing, coverage-guided fuzzing, sanitizers and
+real exchange data.
 
 ```mermaid
 flowchart LR
@@ -29,15 +30,21 @@ Data: NASDAQ BX TotalView-ITCH 5.0 sample, 2019-01-30: 82.8M messages, 74.2M boo
 | What | Result |
 |---|---|
 | Correctness | Fast book matches a simple reference book after every operation in differential fuzz tests; full-day replay applies every event with 0 rejects |
+| Fuzzing | libFuzzer with ASan/UBSan, 2 minutes per target: 10.9M executions on the ITCH decoder and 1.4M executions of a differential book target (fast book vs reference), no failures |
 | Order lookup | Flat open-addressing table replaced `std::unordered_map`: 1.37x to 1.59x higher single-book throughput (28.7 to 37 ns per event), measured before/after on the same benchmark |
 | Queue | Lock-free SPSC ring buffer, clean under ThreadSanitizer; median queue transit about 116 to 149 ns (paced, measured from scheduled release time) |
 | Full-day pipeline | Parser thread plus 3 symbol-sharded book threads: 1.9 s vs 3.5 s single thread (1.94x), final books verified identical by checksum |
 
-Things that did not work, reported on purpose:
-- A plain two-stage pipeline (1 parser, 1 book thread) is no faster than one thread (1.02x), because the book work dominates.
-- An early run showed a 2.72x speedup that three repeats could not reproduce. It is not used anywhere.
-- The imbalance taker strategy loses money on every symbol and window tested; see
-  [docs/backtest.md](docs/backtest.md).
+## What the measurements showed
+
+- **Two threads alone do not help.** A parser thread plus one book thread is no faster than a
+  single thread (1.02x): the book work dominates and each event pays a cross-core handoff.
+  This is why the books are sharded by symbol across several threads, which gives the 1.94x above.
+- **A speedup that did not reproduce was discarded.** An early run showed 2.72x; three repeats could
+  not confirm it, so it is not used anywhere (details in [docs/benchmarks.md](docs/benchmarks.md)).
+- **The first trading strategy loses money.** An order-book-imbalance taker loses on every symbol and
+  window tested, and a control run with the signal inverted loses too: gross PnL is negative before
+  fees because every round trip pays the spread. Write-up: [docs/backtest.md](docs/backtest.md).
 
 ## Build and test
 
@@ -55,6 +62,18 @@ Sanitizer builds:
 cmake -S . -B build-asan -G Ninja -DTICKLINE_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
 cmake -S . -B build-tsan -G Ninja -DTICKLINE_TSAN=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
 # On kernels with high ASLR entropy ThreadSanitizer may need: setarch "$(uname -m)" -R <command>
+```
+
+Fuzzing (needs clang):
+
+```bash
+cmake -S . -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DTICKLINE_FUZZ=ON \
+  -DTICKLINE_WERROR=OFF -DTICKLINE_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-fuzz
+mkdir -p data/fuzz_itch data/fuzz_book
+for i in 1 2 3 4 5; do ./build/tools/gen_feed data/fuzz_itch/seed$i 40 10 $i; done
+./build-fuzz/fuzz/itch_fuzz data/fuzz_itch -max_len=4096 -max_total_time=120
+./build-fuzz/fuzz/book_fuzz data/fuzz_book -max_len=2048 -max_total_time=120
 ```
 
 ## Run it
@@ -78,6 +97,7 @@ include/tickline/   header-only library: itch decoder, order book, flat order ta
                     SPSC queue, multi-book, event stream, backtester
 tools/              replay, benchmark, profiling, pipeline and backtest executables
 tests/              unit tests, fuzz tests (reference-book oracle), thread stress tests
+fuzz/               libFuzzer targets: ITCH decoder, differential book test
 docs/               design notes, benchmark methodology and results, backtest write-up
 ```
 
@@ -88,10 +108,11 @@ Design decisions and trade-offs: [docs/design.md](docs/design.md).
 - Passive order book for feed replay: it applies exchange events and does no matching.
 - BX is a thin secondary venue; results do not transfer to the national best bid and offer.
 - Sharding by symbol assumes symbols are independent; a cross-symbol strategy would need
-  coordination between shards.
+  coordination between shards. Throughput stops improving at 3 to 4 shards and the cause has not
+  been profiled.
 - The backtester is a taker-only simulation with displayed-liquidity fills, no market impact and an
-  assumed fee. It is not evidence of profitability. Passive strategies would need a queue-position
-  model, which is future work.
+  assumed fee. It is not evidence of profitability.
+- This is a simulator: it never connects to a broker or sends real orders.
 - x86-64 only (uses the TSC and `_mm_pause`); Linux only (uses `mmap`).
 - Measured on one WSL2 laptop; quote the ratios, not the absolute numbers.
 
