@@ -120,7 +120,7 @@ TEST(FillSimulator, OrdersBehindUsDoNotChangeAhead) {
   EXPECT_EQ(r.sim.order(id).state, OrderState::Working);
 }
 
-TEST(FillSimulator, TradeThroughFillsTheWholeRemainder) {
+TEST(FillSimulator, TradeThroughFillsTheWholeRemainderOnceTheLineAheadIsGone) {
   Rig r;
   r.step(add_ev(1, Side::Buy, kP, 500), 1);
   r.step(add_ev(2, Side::Buy, kP - kTick, 300), 2);
@@ -128,7 +128,9 @@ TEST(FillSimulator, TradeThroughFillsTheWholeRemainder) {
   r.step(add_ev(7, Side::Sell, kP + 1000, 100), 20);
   EXPECT_EQ(r.sim.order(id).ahead, 500u);
 
-  r.step(exec_ev(2, 100), 30);  // a bid one tick BELOW ours was hit: the market traded through us
+  r.step(exec_ev(1, 500), 29);  // a sweep eats the line ahead of us...
+  EXPECT_EQ(r.sim.order(id).state, OrderState::Working);
+  r.step(exec_ev(2, 100), 30);  // ...and continues one tick BELOW ours: the market traded through us
   EXPECT_EQ(r.sim.order(id).state, OrderState::Filled);
   EXPECT_EQ(r.sim.order(id).remaining, 0u);
   ASSERT_EQ(r.sim.fills().size(), 1u);
@@ -136,6 +138,32 @@ TEST(FillSimulator, TradeThroughFillsTheWholeRemainder) {
   EXPECT_EQ(r.sim.fills()[0].qty, 200u);
   EXPECT_EQ(r.sim.fills()[0].price, kP);
   EXPECT_EQ(r.sim.position(), 200);
+  EXPECT_EQ(r.sim.price_priority_violations(), 0u);
+}
+
+TEST(FillSimulator, StrictModeIgnoresWorsePriceExecutionsWhileOrdersAreStillAhead) {
+  Rig r;
+  r.step(add_ev(1, Side::Buy, kP, 500), 1);
+  r.step(add_ev(2, Side::Buy, kP - kTick, 300), 2);
+  const std::uint64_t id = r.sim.submit(Side::Buy, kP, 200, 5);
+  r.step(add_ev(7, Side::Sell, kP + 1000, 100), 20);
+  r.step(exec_ev(2, 100), 30);  // lower bid executes although a better bid is still resting
+  EXPECT_EQ(r.sim.order(id).state, OrderState::Working);
+  EXPECT_EQ(r.sim.order(id).ahead, 500u);
+  EXPECT_EQ(r.sim.price_priority_violations(), 1u);
+  EXPECT_EQ(r.sim.position(), 0);
+}
+
+TEST(FillSimulator, LenientModeFillsOnWorsePriceExecutionsEvenWithOrdersAhead) {
+  Rig r(SimConfig{10, 0.0, false});
+  r.step(add_ev(1, Side::Buy, kP, 500), 1);
+  r.step(add_ev(2, Side::Buy, kP - kTick, 300), 2);
+  const std::uint64_t id = r.sim.submit(Side::Buy, kP, 200, 5);
+  r.step(add_ev(7, Side::Sell, kP + 1000, 100), 20);
+  r.step(exec_ev(2, 100), 30);
+  EXPECT_EQ(r.sim.order(id).state, OrderState::Filled);
+  EXPECT_TRUE(r.sim.fills()[0].trade_through);
+  EXPECT_EQ(r.sim.price_priority_violations(), 1u);
 }
 
 TEST(FillSimulator, SellSideMirrorsBuySide) {
@@ -327,6 +355,10 @@ Counters run_diff(std::uint64_t seed, int steps) {
       Active a;
       a.side = pick_side();
       a.price = static_cast<Price>(lo + rnd(0, hi - lo));  // may cross: exercises post-only
+      if (rnd(0, 3) != 0) {  // usually join the best price on our own side, like a market maker
+        const auto best = a.side == Side::Buy ? book.best_bid() : book.best_ask();
+        if (best) a.price = best->price;
+      }
       a.qty = static_cast<Qty>(100 * rnd(1, 3));
       a.sim_id = sim.submit(a.side, a.price, a.qty, ts);
       a.shadow_id = shadow_next++;
@@ -373,7 +405,15 @@ Counters run_diff(std::uint64_t seed, int steps) {
         ev = cancel_ev(*id, static_cast<Qty>(1 + rnd(0, info.qty - 2)));
         have = true;
       } else if (r < 80) {
-        ev = exec_ev(*id, rnd(0, 1) == 0 ? info.qty : static_cast<Qty>(1 + rnd(0, info.qty - 1)));
+        // Half the time execute the front order of the best level, like a real aggressor.
+        OrderId target = *id;
+        if (rnd(0, 1) == 0) {
+          const Side s = pick_side();
+          const auto best = s == Side::Buy ? book.best_bid() : book.best_ask();
+          if (best) target = book.queue_at(s, best->price).front().id;
+        }
+        const Qty tq = book.order_info(target)->qty;
+        ev = exec_ev(target, rnd(0, 1) == 0 ? tq : static_cast<Qty>(1 + rnd(0, tq - 1)));
         have = true;
       } else if (r < 88) {
         ev = del_ev(*id);

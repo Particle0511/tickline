@@ -1,4 +1,5 @@
 // Usage: queue_probe <itch-file> <SYMBOL> [interval_ms=1000] [ttl_ms=5000] [latency_us=100] [lot=100]
+//                    [strict_trade_through=1]
 // Posts a passive probe order on each side at the best price every interval, cancels it after
 // ttl if unfilled, and reports how often probes fill as a function of queue position when they
 // joined the line. A model sanity check, NOT a strategy: no PnL is claimed.
@@ -65,13 +66,15 @@ double median(std::vector<double> v) {
 
 int main(int argc, char** argv) {
   if (argc < 3) {
-    std::cerr << "usage: queue_probe <itch-file> <SYMBOL> [interval_ms] [ttl_ms] [latency_us] [lot]\n";
+    std::cerr << "usage: queue_probe <itch-file> <SYMBOL> [interval_ms] [ttl_ms] [latency_us] [lot] "
+                 "[strict_trade_through 0|1]\n";
     return 2;
   }
   const Timestamp interval = (argc > 3 ? std::strtoull(argv[3], nullptr, 10) : 1000ULL) * 1'000'000ULL;
   const Timestamp ttl = (argc > 4 ? std::strtoull(argv[4], nullptr, 10) : 5000ULL) * 1'000'000ULL;
   const Timestamp latency = (argc > 5 ? std::strtoull(argv[5], nullptr, 10) : 100ULL) * 1'000ULL;
   const Qty lot = argc > 6 ? static_cast<Qty>(std::strtoull(argv[6], nullptr, 10)) : Qty{100};
+  const bool strict = argc > 7 ? std::strtoull(argv[7], nullptr, 10) != 0 : true;
   constexpr Price kMaxSpread = 500;  // $0.05
 
   try {
@@ -91,7 +94,7 @@ int main(int argc, char** argv) {
     constexpr Timestamp kClose = 57'600'000'000'000ULL;  // 16:00
 
     OrderBook book;
-    FillSimulator sim(SimConfig{latency, 0.0});
+    FillSimulator sim(SimConfig{latency, 0.0, strict});
     struct Probe {
       std::uint64_t id;
       Timestamp cancel_at;
@@ -170,7 +173,9 @@ int main(int argc, char** argv) {
               << " (must be 0)\n"
               << "probes: " << lot << " shares at the best bid and best ask every "
               << interval / 1'000'000ULL << " ms, cancelled after " << ttl / 1'000'000ULL
-              << " ms, latency " << latency / 1000 << " us\n\n"
+              << " ms, latency " << latency / 1000 << " us, trade-through fills "
+              << (strict ? "need an empty line ahead (strict)" : "allowed with orders ahead (lenient)")
+              << "\n\n"
               << std::left << std::setw(22) << "shares ahead at join" << std::right << std::setw(9)
               << "orders" << std::setw(11) << "any fill" << std::setw(11) << "full fill"
               << std::setw(20) << "median ms to fill" << "\n";
@@ -198,7 +203,8 @@ int main(int argc, char** argv) {
               << "sent " << sent << ", rejected as marketable " << rejected
               << ", not finished when the data ended " << unfinished << "\n"
               << "late cancels " << sim.late_cancels() << ", FIFO violations in the feed "
-              << sim.fifo_violations() << ", trade-through fills "
+              << sim.fifo_violations() << ", price-priority violations in the feed "
+              << sim.price_priority_violations() << ", trade-through fills "
               << std::count_if(sim.fills().begin(), sim.fills().end(),
                                [](const Fill& f) { return f.trade_through; })
               << " of " << sim.fills().size() << " fills\n\n"

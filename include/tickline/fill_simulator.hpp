@@ -10,8 +10,11 @@
 //   * An execution of an order that is NOT in the snapshot (it arrived after us) fills us, but
 //     only if nothing is left ahead of us. If something is still ahead, the feed broke strict
 //     FIFO; we count a violation and do not fill (conservative).
-//   * An execution at a strictly worse price on our side (a trade through our price) fills the
-//     whole remaining quantity at our limit price.
+//   * An execution at a strictly worse price on our side (a trade through our price) means the
+//     market swept our level, so it fills the whole remaining quantity at our limit price.
+//     In a real book that can only happen once the orders ahead of us are gone. If orders are
+//     still ahead, the feed contradicts price priority: we count it, and with
+//     strict_trade_through (the default) we do not fill.
 // Assumptions: no market impact, fills only at our limit price, fills only from observed
 // executions, and the events passed in are valid (the book accepts them).
 //
@@ -62,6 +65,7 @@ struct Fill {
 struct SimConfig {
   Timestamp latency_ns = 100'000;  // submit -> arrival, and cancel request -> arrival
   double fee_per_share = 0.0;      // per share filled; negative = rebate
+  bool strict_trade_through = true;  // trade-through fills need the line ahead of us to be empty
 };
 
 class FillSimulator {
@@ -161,6 +165,10 @@ class FillSimulator {
           }
         }
       } else if (worse && is_exec) {
+        if (o.ahead > 0) {
+          ++price_priority_violations_;
+          if (cfg_.strict_trade_through) continue;
+        }
         fill(s, o.remaining, ts, true);
       }
     }
@@ -181,6 +189,7 @@ class FillSimulator {
   }
 
   std::uint64_t fifo_violations() const noexcept { return fifo_violations_; }
+  std::uint64_t price_priority_violations() const noexcept { return price_priority_violations_; }
   std::uint64_t late_cancels() const noexcept { return late_cancels_; }
   std::uint64_t rejected_would_cross() const noexcept { return rejected_cross_; }
   std::uint64_t rejected_zero_qty() const noexcept { return rejected_zero_qty_; }
@@ -281,6 +290,7 @@ class FillSimulator {
   std::int64_t position_ = 0;
   double cash_ = 0.0;
   std::uint64_t fifo_violations_ = 0;
+  std::uint64_t price_priority_violations_ = 0;
   std::uint64_t late_cancels_ = 0;
   std::uint64_t rejected_cross_ = 0;
   std::uint64_t rejected_zero_qty_ = 0;
