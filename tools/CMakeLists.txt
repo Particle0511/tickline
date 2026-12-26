@@ -21,3 +21,6 @@ target_link_libraries(pipeline_e2e PRIVATE tickline)
 
 add_executable(backtest backtest.cpp)
 target_link_libraries(backtest PRIVATE tickline)
+
+add_executable(queue_probe queue_probe.cpp)
+target_link_libraries(queue_probe PRIVATE tickline)

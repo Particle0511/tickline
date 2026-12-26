@@ -21,6 +21,12 @@ namespace tickline {
 
 class OrderBook {
  public:
+  struct OrderInfo {
+    Side side;
+    Price price;
+    Qty qty;
+  };
+
   // expected_orders: peak number of simultaneously open orders (pre-sizes the containers).
   explicit OrderBook(std::size_t expected_orders = 0) : orders_(expected_orders) {
     nodes_.reserve(expected_orders);
@@ -84,6 +90,13 @@ class OrderBook {
     const Levels& v = levels(side);
     const auto lv = locate(v, side, price);
     return (lv != v.end() && lv->price == price) ? lv->qty : Qty{0};
+  }
+
+  // Side, price and remaining quantity of an open order (nullopt if the id is unknown).
+  std::optional<OrderInfo> order_info(OrderId id) const {
+    const Entry* e = orders_.find(id);
+    if (e == nullptr) return std::nullopt;
+    return OrderInfo{e->side, e->price, nodes_[e->node].qty};
   }
 
   // Shares queued ahead of this order at its price (nullopt if the id is unknown).
