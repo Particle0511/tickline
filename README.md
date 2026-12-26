@@ -4,8 +4,8 @@
 
 A C++20 market-data pipeline built to study low-latency systems: a NASDAQ ITCH 5.0 decoder,
 a limit order book with per-price queue priority, a lock-free SPSC queue, a symbol-sharded
-multi-threaded replay pipeline, and a backtester. Verified with differential fuzzing,
-coverage-guided fuzzing, sanitizers and real exchange data.
+multi-threaded replay pipeline, a queue-position fill simulator and a backtester. Verified with
+differential fuzzing, coverage-guided fuzzing, sanitizers and real exchange data.
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
   P --> Q2["SPSC queue"] --> B2["Book thread 2"]
   P --> Q3["SPSC queue"] --> B3["Book thread 3"]
   B1 & B2 & B3 --> R["Per-symbol order books"]
-  R -.->|"single-symbol replay"| S["Signal + backtester"]
+  R -.->|"single-symbol replay"| S["Signal + backtester<br/>passive fill simulator"]
 ```
 
 ## Results
@@ -35,6 +35,7 @@ Data: NASDAQ BX TotalView-ITCH 5.0 sample, 2019-01-30: 82.8M messages, 74.2M boo
 | Queue priority | Each price level keeps orders in arrival order; `qty_ahead(id)` gives the shares in front of an order. Costs about 7% to 11% of single-book throughput (2 to 4 ns per event), measured with interleaved A/B runs |
 | SPSC queue | Lock-free ring buffer, clean under ThreadSanitizer; median queue transit about 116 to 149 ns (paced, measured from scheduled release time) |
 | Full-day pipeline | Parser thread plus 3 symbol-sharded book threads: about 1.8x to 1.9x faster than a single thread (about 2.0 s vs 3.8 s), final books verified identical by checksum |
+| Passive fill model | Post-only simulated orders join the real queue; differential-tested against a book where the order is actually inserted. On BX, a 100-share probe at the best price filled 5% to 14% of the time within 5 s on SMH, falling as the line ahead grew; details in [docs/queue_model.md](docs/queue_model.md) |
 
 ## What the measurements showed
 
@@ -48,6 +49,9 @@ Data: NASDAQ BX TotalView-ITCH 5.0 sample, 2019-01-30: 82.8M messages, 74.2M boo
 - **The first trading strategy loses money.** An order-book-imbalance taker loses on every symbol and
   window tested, and a control run with the signal inverted loses too: gross PnL is negative before
   fees because every round trip pays the spread. Write-up: [docs/backtest.md](docs/backtest.md).
+- **A suspected weakness in the fill model did not occur.** Trade-through fills could have fired
+  while orders were still ahead of us; on SMH and SPY this happened 0 times, and the strict and
+  lenient rules gave identical results.
 
 ## Build and test
 
@@ -89,6 +93,7 @@ Download a sample file from NASDAQ's server (`https://emi.nasdaq.com/ITCH/`), fo
 ./build/tools/book_bench    data/20190130.BX_ITCH_50 busiest  # throughput + per-event latency
 ./build/tools/pipeline_e2e  data/20190130.BX_ITCH_50 3 3      # runs, shards: single vs sharded
 ./build/tools/backtest      data/20190130.BX_ITCH_50 SMH      # signal + backtest with control run
+./build/tools/queue_probe   data/20190130.BX_ITCH_50 SMH      # passive fill rate vs queue position
 ./build/tools/gen_feed      data/synth.itch 5000000 50000     # synthetic feed (NOT real data)
 ./build/tools/jitter_probe  10                                # how noisy is this core?
 ```
@@ -97,11 +102,12 @@ Download a sample file from NASDAQ's server (`https://emi.nasdaq.com/ITCH/`), fo
 
 ```
 include/tickline/   header-only library: itch decoder, order book with queues, flat order table,
-                    SPSC queue, multi-book, event stream, backtester
-tools/              replay, benchmark, profiling, pipeline and backtest executables
-tests/              unit tests, fuzz tests (reference-book oracle), thread stress tests
+                    SPSC queue, multi-book, event stream, fill simulator, backtester
+tools/              replay, benchmark, profiling, pipeline, backtest and queue-probe executables
+tests/              unit tests, fuzz tests (reference-book oracle), thread stress tests,
+                    fill-simulator differential test
 fuzz/               libFuzzer targets: ITCH decoder, differential book test
-docs/               design notes, benchmark methodology and results, backtest write-up
+docs/               design notes, benchmark methodology and results, backtest and queue-model write-ups
 ```
 
 Design decisions and trade-offs: [docs/design.md](docs/design.md).
@@ -115,6 +121,10 @@ Design decisions and trade-offs: [docs/design.md](docs/design.md).
   been profiled.
 - The backtester is a taker-only simulation with displayed-liquidity fills, no market impact and an
   assumed fee. It is not evidence of profitability.
+- The passive fill model assumes no market impact, fills only at our limit price and a fixed
+  latency, and was checked on one day and two symbols. It says nothing about adverse selection, so
+  a fill rate is not a profitability result. SPY's fill rate is not monotone in queue size and that
+  is not yet explained.
 - This is a simulator: it never connects to a broker or sends real orders.
 - x86-64 only (uses the TSC and `_mm_pause`); Linux only (uses `mmap`).
 - Measured on one WSL2 laptop; quote the ratios, not the absolute numbers.
